@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"sync"
 	"testing"
 
 	"github.com/lixiangzhong/fastresolver/v2"
@@ -11,6 +12,7 @@ import (
 )
 
 type fakeResolver struct {
+	mu          sync.Mutex
 	lookupCount int
 	qtype       uint16
 	response    fastresolver.DNSRR
@@ -18,6 +20,9 @@ type fakeResolver struct {
 }
 
 func (f *fakeResolver) Lookup(ctx context.Context, name string, qtype uint16) (fastresolver.DNSRR, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	f.lookupCount++
 	if f.qtype != 0 && qtype != f.qtype {
 		return fastresolver.DNSRR{}, errors.New("unexpected query type")
@@ -105,7 +110,7 @@ func TestResolverFallbackReusesDefaultResolver(t *testing.T) {
 	}
 }
 
-func TestNetDialerFallbackReusesDefaultDialer(t *testing.T) {
+func TestNetDialerFallbackDoesNotMutateDialer(t *testing.T) {
 	dialer := &Dialer{}
 
 	firstDialer := dialer.netDialer()
@@ -114,7 +119,10 @@ func TestNetDialerFallbackReusesDefaultDialer(t *testing.T) {
 	if firstDialer == nil {
 		t.Fatal("first net dialer is nil")
 	}
-	if firstDialer != secondDialer {
-		t.Fatal("net dialer fallback should reuse initialized dialer")
+	if secondDialer == nil {
+		t.Fatal("second dialer is nil")
+	}
+	if dialer.Dialer != nil {
+		t.Fatal("net dialer fallback should not mutate zero-value dialer")
 	}
 }

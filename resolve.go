@@ -11,52 +11,59 @@ import (
 	"github.com/miekg/dns"
 )
 
-// dial 解析目标地址后委托底层 net.Dialer 建立连接。
-func (d *Dialer) dial(ctx context.Context, network, address string) (net.Conn, error) {
-	dialAddress, err := d.resolveDialAddress(ctx, network, address)
-	if err != nil {
-		return nil, err
-	}
-	return d.netDialer().DialContext(ctx, network, dialAddress)
-}
+const (
+	// networkTCP6 是仅 IPv6 TCP 拨号网络名。
+	networkTCP6 = "tcp6"
+
+	// networkUDP6 是仅 IPv6 UDP 拨号网络名。
+	networkUDP6 = "udp6"
+)
 
 // resolveDialAddress 将域名地址解析成可直接拨号的 IP 地址。
 func (d *Dialer) resolveDialAddress(ctx context.Context, network, address string) (string, error) {
-	host, port, err := net.SplitHostPort(address)
+	dialAddresses, err := d.resolveDialAddresses(ctx, network, address)
 	if err != nil {
 		return "", err
 	}
-	if isIPLiteral(host) {
-		return address, nil
-	}
-
-	// tcp6/udp6 使用 AAAA，其他 network 保持旧实现的 IPv4 语义。
-	ipAddress, err := d.lookupIP(ctx, host, dnsRecordType(network))
-	if err != nil {
-		return "", err
-	}
-	return net.JoinHostPort(ipAddress, port), nil
+	return dialAddresses[0], nil
 }
 
-// lookupIP 查询 host 的指定类型记录并从结果中选出一个 IP 地址。
-func (d *Dialer) lookupIP(ctx context.Context, host string, qtype uint16) (string, error) {
+// resolveDialAddresses 将域名地址解析成可直接拨号的候选 IP 地址列表。
+func (d *Dialer) resolveDialAddresses(ctx context.Context, network, address string) ([]string, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	if isIPLiteral(host) {
+		return []string{address}, nil
+	}
+
+	ipAddresses, err := d.lookupIPsByType(ctx, host, dnsRecordType(network))
+	if err != nil {
+		return nil, err
+	}
+	return joinHostPorts(ipAddresses, port), nil
+}
+
+// lookupIPsByType 查询 host 的指定类型记录并返回随机化后的 IP 地址列表。
+func (d *Dialer) lookupIPsByType(ctx context.Context, host string, qtype uint16) ([]string, error) {
 	dnsrr, err := d.resolver().Lookup(ctx, host, qtype)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	ipAddresses := ipAddressesByType(dnsrr, qtype)
 	// 没有目标地址记录时直接返回明确错误，避免把空地址交给 net.Dialer。
 	if len(ipAddresses) == 0 {
-		return "", fmt.Errorf("no such host: %s", host)
+		return nil, fmt.Errorf("no such host: %s", host)
 	}
-	return randOne(ipAddresses), nil
+	return shuffledStrings(ipAddresses), nil
 }
 
 // dnsRecordType 根据网络类型选择 DNS 查询记录类型。
 func dnsRecordType(network string) uint16 {
 	switch network {
-	case "tcp6", "udp6":
+	case networkTCP6, networkUDP6:
 		return dns.TypeAAAA
 	default:
 		return dns.TypeA
@@ -79,14 +86,20 @@ func isIPLiteral(host string) bool {
 	return err == nil
 }
 
-// randOne 从非空字符串列表中随机选择一个值。
-func randOne(values []string) string {
-	switch len(values) {
-	case 0:
-		return ""
-	case 1:
-		return values[0]
-	default:
-		return values[rand.IntN(len(values))]
+// joinHostPorts 将 IP 地址列表转换成 net.Dialer 可直接使用的 host:port 地址列表。
+func joinHostPorts(ipAddresses []string, port string) []string {
+	dialAddresses := make([]string, 0, len(ipAddresses))
+	for _, ipAddress := range ipAddresses {
+		dialAddresses = append(dialAddresses, net.JoinHostPort(ipAddress, port))
 	}
+	return dialAddresses
+}
+
+// shuffledStrings 返回一个随机化顺序后的字符串列表副本。
+func shuffledStrings(values []string) []string {
+	shuffled := append([]string(nil), values...)
+	rand.Shuffle(len(shuffled), func(leftIndex, rightIndex int) {
+		shuffled[leftIndex], shuffled[rightIndex] = shuffled[rightIndex], shuffled[leftIndex]
+	})
+	return shuffled
 }

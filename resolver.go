@@ -14,6 +14,12 @@ const (
 	// defaultResolverCacheTTL 是默认 resolver 的 DNS 缓存兜底 TTL。
 	defaultResolverCacheTTL = time.Minute
 
+	// defaultResolverSocketTimeout 是单个上游 DNS socket 请求的默认超时时间。
+	defaultResolverSocketTimeout = 800 * time.Millisecond
+
+	// defaultResolverLookupTimeout 是默认 resolver 单次解析链路的整体超时时间。
+	defaultResolverLookupTimeout = 2 * time.Second
+
 	// defaultResolverRateLimitQPS 是每个上游 DNS resolver 的默认 QPS 限速。
 	defaultResolverRateLimitQPS = 100
 
@@ -84,7 +90,7 @@ func getDefaultResolver() fastresolver.ILookup {
 func newDefaultResolver() fastresolver.ILookup {
 	resolvers := make([]fastresolver.ILookup, 0, len(defaultResolverServers))
 	for _, server := range defaultResolverServers {
-		resolver, err := fastresolver.NewResolver(server)
+		resolver, err := fastresolver.NewResolverWithTimeout(server, defaultResolverSocketTimeout)
 		if err != nil {
 			continue
 		}
@@ -99,6 +105,7 @@ func newDefaultResolver() fastresolver.ILookup {
 	base := fastresolver.NewLoadBalanceResolver(fastresolver.NewRandomBalancer(), resolvers...)
 	return fastresolver.NewCustomResolverFromBase(
 		base,
+		fastresolver.WithTimeoutResolver(defaultResolverLookupTimeout),
 		fastresolver.WithFollowCname(),
 		fastresolver.WithCacheResolver(fastresolver.NewLRU(defaultResolverCacheSize, defaultResolverCacheTTL)),
 		fastresolver.WithRetry(defaultResolverRetryCount),
