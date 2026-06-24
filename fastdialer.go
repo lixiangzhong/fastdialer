@@ -97,8 +97,6 @@ func (d *Dialer) raceDial(ctx context.Context, network string, dialAddresses []s
 
 	var waitGroup sync.WaitGroup
 	for addressIndex, dialAddress := range dialAddresses {
-		addressIndex := addressIndex
-		dialAddress := dialAddress
 		waitGroup.Go(func() {
 			dialAfterDelay(dialCtx, addressIndex)
 			conn, err := netDialer.DialContext(dialCtx, network, dialAddress)
